@@ -9,6 +9,7 @@ local NetworkMgr = require("ui/network/manager")
 local LuaSettings = require("luasettings")
 local Device = require("device")
 local lfs = require("libs/libkoreader-lfs")
+local logger = require("logger")
 local _ = require("gettext")
 local DataStorage = require("datastorage")
 
@@ -496,10 +497,12 @@ function plugin:withMailbox(fn)
             tostring(config.email), tostring(config.imap_server), folder, tostring(reason or 0),
         }, "|")
 
-        local ids, search_err = imap.search_unseen(conn)
+        -- true: on Gmail the server already leaves out emails without attachments
+        local ids, search_err = imap.search_unseen(conn, true)
         if not ids then
             error("Search failed: " .. tostring(search_err), 0)
         end
+        logger.info("EmailToKOReader:", #ids, "unread email(s) to look at in", folder)
 
         -- Only UIDs that are still unread are kept, so the list cannot grow without bound
         local fetched = self.settings:readSetting("fetched_uids") or {}
@@ -542,37 +545,47 @@ function plugin:withMailbox(fn)
     return result
 end
 
--- The books in one email, found without downloading it: { { index = 1, name = "A.epub" }, ... }.
+-- The books in each email, found without downloading the emails:
+--   { [uid] = { { index = 1, name = "A.epub" }, ... }, ... }
 -- index counts the attachments with an allowed extension, the same way attachment.process_stream does.
--- Returns nil when the server's description of the email could not be read.
-function plugin:listBooks(conn, id, allowed_set)
-    local names = imap.list_attachments(conn, id)
-    if not names then return nil end
-
-    local books = {}
-    for _, raw in ipairs(names) do
-        local name = raw
-        local decode_ok, decoded = pcall(encoding.decode_rfc2047, raw)
-        if decode_ok and decoded then name = decoded end
-
-        local ext = name:match("%.([^%.]+)$")
-        if ext and allowed_set[ext:lower()] then
-            table.insert(books, { index = #books + 1, name = encoding.safe_filename(name) })
-        end
+-- A uid is missing when the server's description of that email could not be read.
+-- progress(done, total) is called while the server is being asked.
+function plugin:listBooks(conn, ids, allowed_set, progress)
+    local names_by_uid, list_err = imap.list_attachments(conn, ids, progress)
+    if not names_by_uid then
+        error("Listing attachments failed: " .. tostring(list_err), 0)
     end
-    return books
+
+    local books_by_uid = {}
+    for uid, names in pairs(names_by_uid) do
+        local books = {}
+        for _, raw in ipairs(names) do
+            local name = raw
+            local decode_ok, decoded = pcall(encoding.decode_rfc2047, raw)
+            if decode_ok and decoded then name = decoded end
+
+            local ext = name:match("%.([^%.]+)$")
+            if ext and allowed_set[ext:lower()] then
+                table.insert(books, { index = #books + 1, name = encoding.safe_filename(name) })
+            end
+        end
+        books_by_uid[uid] = books
+    end
+    return books_by_uid
 end
 
 -- Lists the books waiting in the mailbox, one entry per book
-function plugin:scanInbox()
+function plugin:scanInbox(progress)
     local allowed_set = extension_set(self:getAllowedExtensions())
 
     return self:withMailbox(function(conn, ctx)
+        local books_by_uid = self:listBooks(conn, ctx.new_ids, allowed_set, progress)
+
         local entries = {}
         -- Not "_" as loop variable here: it would hide the translation function used below
         for i = 1, #ctx.new_ids do
             local id = ctx.new_ids[i]
-            local books = self:listBooks(conn, id, allowed_set)
+            local books = books_by_uid[id]
             if not books then
                 -- Offer the whole email rather than hiding a book the listing could not show
                 table.insert(entries, { uid = id, whole_email = true, name = _("Email with unlisted attachments") })
@@ -582,6 +595,7 @@ function plugin:scanInbox()
                 end
             end
         end
+        logger.info("EmailToKOReader:", #entries, "book(s) found in", #ctx.new_ids, "email(s)")
         return { entries = entries, unread = #ctx.new_ids }
     end)
 end
@@ -609,6 +623,12 @@ function plugin:run_download(selection)
             ctx.forget_all()
         end
 
+        -- Without a selection (gesture action) every email that has a book is downloaded
+        local books_by_uid
+        if not selection then
+            books_by_uid = self:listBooks(conn, ctx.new_ids, allowed_set, tick_callback)
+        end
+
         for _, id in ipairs(ctx.new_ids) do
             local wanted, indexes, complete = false, nil, false
             if selection then
@@ -617,7 +637,7 @@ function plugin:run_download(selection)
                     wanted, indexes, complete = true, choice.indexes, choice.complete
                 end
             else
-                local books = self:listBooks(conn, id, allowed_set)
+                local books = books_by_uid[id]
                 wanted = books == nil or #books > 0
                 complete = true
             end
@@ -786,12 +806,25 @@ function plugin:checkInbox(direct)
         return self:startDownload(nil)
     end
 
-    show_info(_("Checking inbox..."), 2)
+    local progress_message = InfoMessage:new{ text = _("Checking inbox...") }
+    UIManager:show(progress_message)
+
+    -- The check blocks the UI, so with many unread emails show how far it is
+    local function progress(done, total)
+        if total <= 50 then return end
+        UIManager:close(progress_message)
+        progress_message = InfoMessage:new{
+            text = _("Checking inbox...") .. "\n" .. tostring(done) .. " / " .. tostring(total),
+        }
+        UIManager:show(progress_message)
+        UIManager:forceRePaint()
+    end
 
     UIManager:scheduleIn(0.5, function()
         local ok, scan = pcall(function()
-            return self:scanInbox()
+            return self:scanInbox(progress)
         end)
+        UIManager:close(progress_message)
 
         if not ok then
             return show_info(_("Error: ") .. tostring(scan), 5)

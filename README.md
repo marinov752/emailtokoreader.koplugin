@@ -130,6 +130,10 @@ The gesture / profile action skips the window and downloads every book.
   [app password](https://myaccount.google.com/apppasswords), not your normal password.
 * **Duplicates:** existing files are never overwritten. Fetching the same email again saves a copy
   such as `Book (1).epub`.
+* **Check Inbox takes long:** the plugin looks at every unread email in the checked folder. On
+  Gmail it asks the server for emails with attachments only, and it asks about 50 emails at a
+  time, but a folder with thousands of unread emails still takes a while; the message shows how far
+  it is. Pointing the plugin at a label such as `Books` (see above) makes the check take seconds.
 * **"No new unread emails":** the email was already opened (by you, another device or another mail app)
   or sits in a different folder than the one set under **Settings**.
 * **"No matching attachments":** the attachment type is not ticked under **File extensions**.
