@@ -255,8 +255,20 @@ end
 
 -- Returns the UIDs of all unread messages. UIDs, unlike sequence numbers, identify a message
 -- across sessions, which lets a device remember what it already downloaded.
-function imap.search_unseen(conn)
-    local ok, status, untagged = command(conn, "UID SEARCH UNSEEN")
+--
+-- attachments_only: on Gmail, let the server leave out emails without attachments. Over IMAP a
+-- Gmail inbox also contains the Promotions / Social / Updates tabs, which easily means thousands
+-- of unread emails that would otherwise each have to be looked at.
+function imap.search_unseen(conn, attachments_only)
+    local ok, status, untagged
+    if attachments_only and imap.is_gmail(conn) then
+        ok, status, untagged = command(conn, 'UID SEARCH UNSEEN X-GM-RAW "has:attachment"')
+        -- nil means the connection is gone; false means the server refused the Gmail search
+        if ok == nil then return nil, status end
+    end
+    if not ok then
+        ok, status, untagged = command(conn, "UID SEARCH UNSEEN")
+    end
     if not ok then return nil, status end
 
     local ids = {}
@@ -270,25 +282,64 @@ function imap.search_unseen(conn)
     return ids
 end
 
--- Returns the file names of a message's attachments without downloading the message itself.
--- Names are returned as sent (they may still be RFC 2047 encoded).
--- Returns nil when the server's answer could not be understood.
-function imap.list_attachments(conn, id)
-    local ok, _, untagged = command(conn, string.format("UID FETCH %s (BODYSTRUCTURE)", id))
-    if not ok then return nil end
-
+-- True when the server offers Gmail's search extension
+function imap.is_gmail(conn)
+    local ok, _, untagged = command(conn, "CAPABILITY")
+    if not ok then return false end
     for _, line in ipairs(untagged) do
-        local start = line:upper():find("BODYSTRUCTURE%s*%(")
-        if start then
-            local open = line:find("(", start, true)
-            local parsed_ok, structure = pcall(parse_list, line, open)
-            if not parsed_ok then return nil end
-            local names = {}
-            collect_names(structure, names)
-            return names
-        end
+        if line:upper():find("X-GM-EXT-1", 1, true) then return true end
     end
-    return nil
+    return false
+end
+
+-- How many emails are asked about per round trip
+local LIST_BATCH = 50
+
+-- Returns the attachment file names of many messages without downloading the messages themselves:
+-- { [uid] = { "A.epub", "cover.jpg" }, ... }. Names are returned as sent (they may still be
+-- RFC 2047 encoded). A uid is missing from the result when the server's answer for it could not
+-- be understood. Asking for 50 emails at a time instead of one by one is what keeps a mailbox
+-- with thousands of unread emails from taking many minutes.
+-- progress(done, total) is called after every batch.
+-- Returns nil plus an error when the connection is lost.
+function imap.list_attachments(conn, ids, progress)
+    local result = {}
+
+    for first = 1, #ids, LIST_BATCH do
+        local last = math.min(first + LIST_BATCH - 1, #ids)
+        local ok, status, untagged = command(conn,
+            "UID FETCH " .. table.concat(ids, ",", first, last) .. " (BODYSTRUCTURE)")
+        if ok == nil then return nil, status end
+
+        for _, line in ipairs(untagged) do
+            -- "* 12 FETCH (UID 345 BODYSTRUCTURE (...))", the items can come in any order
+            local open = line:match("^%* %d+ [Ff][Ee][Tt][Cc][Hh] ()%(")
+            if open then
+                local parsed_ok, items = pcall(parse_list, line, open)
+                if parsed_ok then
+                    local uid, structure
+                    for i = 1, #items - 1, 2 do
+                        local key = type(items[i]) == "string" and items[i]:upper()
+                        if key == "UID" then
+                            uid = items[i + 1]
+                        elseif key == "BODYSTRUCTURE" then
+                            structure = items[i + 1]
+                        end
+                    end
+                    if type(uid) == "string" and type(structure) == "table" then
+                        local names = {}
+                        if pcall(collect_names, structure, names) then
+                            result[uid] = names
+                        end
+                    end
+                end
+            end
+        end
+
+        if progress then progress(last, #ids) end
+    end
+
+    return result
 end
 
 -- Streams one message. BODY.PEEK leaves it unread, so an interrupted download can be retried;
