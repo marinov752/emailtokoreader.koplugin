@@ -670,12 +670,12 @@ function plugin:startDownload(selection)
 
     UIManager:scheduleIn(0.5, function()
         local saved, err = self:run_download(selection)
+        local err_text = err and _("Error: ") .. tostring(err)
 
         if #saved > 0 then
-            self:showDownloadedDialog(saved, err and _("Error: ") .. tostring(err)
-                or _("Downloaded ") .. tostring(#saved) .. _(" book(s)"))
+            self:showDownloadedDialog(saved, err_text or _("Downloaded ") .. tostring(#saved) .. _(" book(s)"))
         elseif err then
-            show_info(_("Error: ") .. tostring(err), 5)
+            show_info(err_text, 5)
         else
             show_info(_("No new books in ") .. self:getFolder() .. ".\n" .. _("Check the File extensions menu."))
         end
@@ -687,6 +687,8 @@ end
 function plugin:showDownloadedDialog(paths, text)
     local ReaderUI = require("apps/reader/readerui")
     local DocumentRegistry = require("document/documentregistry")
+    -- The file browser highlights by exact path, and it lists a symlinked folder by its real path
+    local first = require("ffi/util").realpath(paths[1]) or paths[1]
     local dialog
 
     local row = {
@@ -697,23 +699,24 @@ function plugin:showDownloadedDialog(paths, text)
                 UIManager:close(dialog)
                 -- Closing the reader saves the place in the current book
                 if ReaderUI.instance then ReaderUI.instance:onClose() end
-                ReaderUI:showFileManager(paths[1])
+                ReaderUI:showFileManager(first)
             end,
         },
     }
     -- .acsm and other files KOReader cannot open get no Open button
-    if #paths == 1 and DocumentRegistry:hasProvider(paths[1]) then
+    if #paths == 1 and DocumentRegistry:hasProvider(first) then
         table.insert(row, {
             text = _("Open"),
             callback = function()
                 UIManager:close(dialog)
                 -- Closes the current book (saving its place) or the file browser itself
-                ReaderUI:showReader(paths[1])
+                ReaderUI:showReader(first)
             end,
         })
     end
 
-    dialog = ButtonDialog:new{ title = text, buttons = { row } }
+    -- dismissable = false: a stray tap outside on e-ink must not close it, only a button does
+    dialog = ButtonDialog:new{ title = text, buttons = { row }, dismissable = false }
     UIManager:show(dialog)
 end
 
