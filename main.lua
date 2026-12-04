@@ -666,10 +666,13 @@ function plugin:run_download(selection)
 end
 
 function plugin:startDownload(selection)
-    show_info(_("Downloading..."), 2)
+    -- Closed by hand: an InfoMessage is modal, so it would stay in front of the result popup
+    local downloading = InfoMessage:new{ text = _("Downloading...") }
+    UIManager:show(downloading)
 
     UIManager:scheduleIn(0.5, function()
         local saved, err = self:run_download(selection)
+        UIManager:close(downloading)
         local err_text = err and _("Error: ") .. tostring(err)
 
         if #saved > 0 then
