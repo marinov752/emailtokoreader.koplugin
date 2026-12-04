@@ -54,7 +54,9 @@ end
 
 -- selected: optional set of positions ({[1] = true, [3] = true}) among the attachments with an
 -- allowed extension, counted in message order; nil downloads all of them.
-function attachment.process_stream(stream_iter, download_path, tick_cb, allowed_extensions, selected)
+-- saved_paths: list the full path of each saved file is appended to as soon as it has its final name,
+-- so after an error it still holds exactly the files that are on the disk.
+function attachment.process_stream(stream_iter, download_path, tick_cb, allowed_extensions, selected, saved_paths)
     local state = "SEARCHING"
     local match_index = 0
     -- Nested multiparts (e.g. text + HTML + attachment) have one boundary per level,
@@ -84,7 +86,6 @@ function attachment.process_stream(stream_iter, download_path, tick_cb, allowed_
     local tmp_path = nil
     local final_path = nil
     
-    local downloaded_count = 0
     local lines_processed = 0
 
     -- Drops the half-written file; nothing incomplete may end up next to the real books
@@ -132,7 +133,7 @@ function attachment.process_stream(stream_iter, download_path, tick_cb, allowed_
             if tmp_path and final_path then
                 local ok, err = os.rename(tmp_path, final_path)
                 if ok then
-                    downloaded_count = downloaded_count + 1
+                    table.insert(saved_paths, final_path)
                 else
                     abort("Could not save " .. tostring(current_filename) .. ": " .. tostring(err))
                 end
@@ -329,8 +330,6 @@ function attachment.process_stream(stream_iter, download_path, tick_cb, allowed_
     end
 
     finalize_attachment()
-
-    return downloaded_count
 end
 
 return attachment
