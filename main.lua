@@ -603,16 +603,16 @@ end
 -- selection: nil downloads every book; otherwise
 --   selection[uid] = { indexes = set of book positions (nil = whole email), complete = all books of that email chosen }
 -- Emails without a chosen book are not touched at all.
+-- Returns the full paths of the saved books in download order, and the error message if the download
+-- failed; the paths are then the books saved before the error.
 function plugin:run_download(selection)
     local download_path = self:getDownloadPath()
     local allowed_extensions = self:getAllowedExtensions()
     local allowed_set = extension_set(allowed_extensions)
     local leave_unread = self:isLeaveUnread()
+    local saved = {}
 
-    return self:withMailbox(function(conn, ctx)
-        local total_downloaded = 0
-        local checked = 0
-
+    local ok, err = pcall(self.withMailbox, self, function(conn, ctx)
         local function tick_callback()
             UIManager:forceRePaint()
         end
@@ -647,10 +647,8 @@ function plugin:run_download(selection)
                 if not stream_iter then
                     error("Download interrupted: " .. tostring(fetch_err), 0)
                 end
-                local downloaded = attachment.process_stream(stream_iter, download_path, tick_callback,
-                    allowed_extensions, indexes)
-                total_downloaded = total_downloaded + downloaded
-                checked = checked + 1
+                attachment.process_stream(stream_iter, download_path, tick_callback,
+                    allowed_extensions, indexes, saved)
 
                 -- Only now is the email recorded as done: one that failed halfway is offered again next time.
                 -- An email with a book that was not chosen stays unread, so that book is offered again.
@@ -663,29 +661,66 @@ function plugin:run_download(selection)
                 end
             end
         end
-
-        return { downloaded = total_downloaded, checked = checked }
     end)
+    return saved, not ok and err or nil
 end
 
 function plugin:startDownload(selection)
-    show_info(_("Downloading..."), 2)
+    -- Closed by hand: an InfoMessage is modal, so it would stay in front of the result popup
+    local downloading = InfoMessage:new{ text = _("Downloading...") }
+    UIManager:show(downloading)
 
     UIManager:scheduleIn(0.5, function()
-        local ok, result = pcall(function()
-            return self:run_download(selection)
-        end)
+        local saved, err = self:run_download(selection)
+        UIManager:close(downloading)
+        local err_text = err and _("Error: ") .. tostring(err)
 
-        if not ok then
-            return show_info(_("Error: ") .. tostring(result), 5)
-        end
-
-        if result.downloaded > 0 then
-            show_info(_("Downloaded ") .. tostring(result.downloaded) .. _(" book(s)"))
+        if #saved > 0 then
+            self:showDownloadedDialog(saved, err_text or _("Downloaded ") .. tostring(#saved) .. _(" book(s)"))
+        elseif err then
+            show_info(err_text, 5)
         else
             show_info(_("No new books in ") .. self:getFolder() .. ".\n" .. _("Check the File extensions menu."))
         end
     end)
+end
+
+-- Stays open until a button is tapped; e-ink makes a popup that closes itself easy to miss.
+-- paths: the saved books in download order; the first one is highlighted by Show folder.
+function plugin:showDownloadedDialog(paths, text)
+    local ReaderUI = require("apps/reader/readerui")
+    local DocumentRegistry = require("document/documentregistry")
+    -- The file browser highlights by exact path, and it lists a symlinked folder by its real path
+    local first = require("ffi/util").realpath(paths[1]) or paths[1]
+    local dialog
+
+    local row = {
+        { text = _("Close"), callback = function() UIManager:close(dialog) end },
+        {
+            text = _("Show folder"),
+            callback = function()
+                UIManager:close(dialog)
+                -- Closing the reader saves the place in the current book
+                if ReaderUI.instance then ReaderUI.instance:onClose() end
+                ReaderUI:showFileManager(first)
+            end,
+        },
+    }
+    -- .acsm and other files KOReader cannot open get no Open button
+    if #paths == 1 and DocumentRegistry:hasProvider(first) then
+        table.insert(row, {
+            text = _("Open"),
+            callback = function()
+                UIManager:close(dialog)
+                -- Closes the current book (saving its place) or the file browser itself
+                ReaderUI:showReader(first)
+            end,
+        })
+    end
+
+    -- dismissable = false: a stray tap outside on e-ink must not close it, only a button does
+    dialog = ButtonDialog:new{ title = text, buttons = { row }, dismissable = false }
+    UIManager:show(dialog)
 end
 
 -- The window shown before downloading: one line per book, ticked ones are downloaded,

@@ -116,6 +116,18 @@ again next time.
 
 The gesture / profile action skips the window and downloads every book.
 
+After a download that saved at least one book, a popup shows how many arrived and stays open until
+you tap a button:
+
+* **Open** opens the book. It only appears when exactly one book was downloaded and KOReader can
+  open it (so never for `.acsm` files).
+* **Show folder** opens the file browser at the download folder with the (first) new book highlighted.
+* **Close** just closes the popup.
+
+If you are reading when you tap **Open** or **Show folder**, the current book is closed first and
+KOReader keeps your place in it. If the download fails after some books were already saved, the popup
+shows the error instead of the count, with the same buttons for the saved books.
+
 ## 🛠️ Troubleshooting
 * **The plugin is missing from the Tools menu:** the folder must be named exactly
   `emailtokoreader.koplugin` and contain `_meta.lua` and `main.lua` directly (not inside a second
