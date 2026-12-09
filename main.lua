@@ -671,16 +671,23 @@ function plugin:startDownload(selection)
     UIManager:show(downloading)
 
     UIManager:scheduleIn(0.5, function()
-        local saved, err = self:run_download(selection)
-        UIManager:close(downloading)
-        local err_text = err and _("Error: ") .. tostring(err)
+        -- An error escaping a scheduled callback would crash KOReader, so it is shown instead
+        local ok, perr = pcall(function()
+            local saved, err = self:run_download(selection)
+            UIManager:close(downloading)
+            local err_text = err and _("Error: ") .. tostring(err)
 
-        if #saved > 0 then
-            self:showDownloadedDialog(saved, err_text or _("Downloaded ") .. tostring(#saved) .. _(" book(s)"))
-        elseif err then
-            show_info(err_text, 5)
-        else
-            show_info(_("No new books in ") .. self:getFolder() .. ".\n" .. _("Check the File extensions menu."))
+            if #saved > 0 then
+                self:showDownloadedDialog(saved, err_text or _("Downloaded ") .. tostring(#saved) .. _(" book(s)"))
+            elseif err then
+                show_info(err_text, 5)
+            else
+                show_info(_("No new books in ") .. self:getFolder() .. ".\n" .. _("Check the File extensions menu."))
+            end
+        end)
+        if not ok then
+            UIManager:close(downloading)
+            show_info(_("Error: ") .. tostring(perr), 5)
         end
     end)
 end

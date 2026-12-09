@@ -57,6 +57,7 @@ end
 -- saved_paths: list the full path of each saved file is appended to as soon as it has its final name,
 -- so after an error it still holds exactly the files that are on the disk.
 function attachment.process_stream(stream_iter, download_path, tick_cb, allowed_extensions, selected, saved_paths)
+    saved_paths = saved_paths or {}
     local state = "SEARCHING"
     local match_index = 0
     -- Nested multiparts (e.g. text + HTML + attachment) have one boundary per level,
