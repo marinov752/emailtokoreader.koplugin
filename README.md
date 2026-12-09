@@ -128,6 +128,9 @@ If you are reading when you tap **Open** or **Show folder**, the current book is
 KOReader keeps your place in it. If the download fails after some books were already saved, the popup
 shows the error instead of the count, with the same buttons for the saved books.
 
+With a home-screen plugin such as Bookshelf installed, closing a book returns to that home screen, so
+**Show folder** tapped while reading may land there instead of on the download folder.
+
 ## 🛠️ Troubleshooting
 * **The plugin is missing from the Tools menu:** the folder must be named exactly
   `emailtokoreader.koplugin` and contain `_meta.lua` and `main.lua` directly (not inside a second
