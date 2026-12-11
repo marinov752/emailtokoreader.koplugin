@@ -5,5 +5,5 @@ return {
     name = "emailtokoreader",
     fullname = _("Email to KOReader"),
     description = _("Download book attachments (EPUB, PDF, …) from an email inbox."),
-    version = "1.2.1",
+    version = "1.3.0",
 }
